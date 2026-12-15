@@ -1,0 +1,83 @@
+{
+  "ams": {
+    "name": "wifi_noisy",
+    "delay": "35ms",
+    "jitter": "12ms",
+    "loss": "0.5%",
+    "rate": "8mbit",
+    "burst": "32kbit",
+    "latency": "100ms"
+  },
+  "blr": {
+    "name": "cable_avg",
+    "delay": "20ms",
+    "jitter": "5ms",
+    "loss": "0.1%",
+    "rate": "30mbit",
+    "burst": "64kbit",
+    "latency": "50ms"
+  },
+  "fra": {
+    "name": "dsl_ok",
+    "delay": "30ms",
+    "jitter": "8ms",
+    "loss": "0.2%",
+    "rate": "12mbit",
+    "burst": "48kbit",
+    "latency": "75ms"
+  },
+  "lon": {
+    "name": "mobile_4g",
+    "delay": "50ms",
+    "jitter": "20ms",
+    "loss": "0.5%",
+    "rate": "15mbit",
+    "burst": "64kbit",
+    "latency": "120ms"
+  },
+  "nyc": {
+    "name": "fiber_good",
+    "delay": "10ms",
+    "jitter": "2ms",
+    "loss": "0.05%",
+    "rate": "100mbit",
+    "burst": "128kbit",
+    "latency": "50ms"
+  },
+  "sfo": {
+    "name": "mobile_3g_poor",
+    "delay": "80ms",
+    "jitter": "30ms",
+    "loss": "1.0%",
+    "rate": "2mbit",
+    "burst": "32kbit",
+    "latency": "200ms"
+  },
+  "sgp": {
+    "name": "wifi_noisy",
+    "delay": "35ms",
+    "jitter": "12ms",
+    "loss": "0.5%",
+    "rate": "8mbit",
+    "burst": "32kbit",
+    "latency": "100ms"
+  },
+  "tor": {
+    "name": "mobile_3g_poor",
+    "delay": "80ms",
+    "jitter": "30ms",
+    "loss": "1.0%",
+    "rate": "2mbit",
+    "burst": "32kbit",
+    "latency": "200ms"
+  },
+  "syd": {
+    "name": "cable_avg",
+    "delay": "20ms",
+    "jitter": "5ms",
+    "loss": "0.1%",
+    "rate": "30mbit",
+    "burst": "64kbit",
+    "latency": "50ms"
+  }
+}

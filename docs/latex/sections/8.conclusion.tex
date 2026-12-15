@@ -1,0 +1,15 @@
+\section{Conclusion and Outlook}
+
+Residential proxies pose a significant challenge to internet security by masking malicious traffic behind legitimate residential IP addresses. Traditional IP-based defenses are ineffective, and prior detection methods relying on unencrypted metadata such as SNI are increasingly obsolete under TLS 1.3 with Encrypted ClientHello. Detecting residential proxy traffic reliably, without access to payloads or client control, remains an open and pressing problem.  
+
+\subsection*{Approach and Findings}
+
+This thesis presents a detection system that distinguishes proxy traffic from direct client traffic using only encrypted traffic metadata. The experimental setup involved nine geographically distributed servers acting as clients and proxies, with a dedicated gateway to emulate commercial proxy architectures and traffic control to simulate residential network conditions. Statistical features such as volume ratios and adjusted round-trip times were extracted from their traffic and clustered to separate clients from proxies. The system consistently achieved high accuracy, with F1-scores up to 0.989. Importantly, detection performance remained strong under realistic conditions, with comparable performance to prior SNI-dependent methods and demonstrating resilience to modern TLS.
+
+\subsection*{Future Works}
+
+While the evaluation setup captured realistic timing and bandwidth effects, the proxies themselves were based in data centers. Future work should therefore include testing with real residential proxies to validate results in operational environments. Another direction is deployment at large-scale vantage points such as ISPs, where traffic diversity and scale may introduce additional challenges. Finally, deliberate countermeasures such as volume manipulation or packet prefetching should be systematically explored to assess the robustness of the system against adaptive proxy providers.
+
+\subsection*{Outlook}
+
+By relying solely on encrypted traffic metadata, the system remains compatible with protocol evolution and avoids dependence on unencrypted identifiers. Its demonstrated robustness across architectures and conditions suggests that it can form the foundation of practical detection mechanisms in operational networks. As residential proxies continue to evolve and expand, such methods will be critical for preserving the integrity of online services.

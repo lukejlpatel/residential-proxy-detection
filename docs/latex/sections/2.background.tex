@@ -1,0 +1,73 @@
+\section{Background}
+
+In this section, we provide essential background information on residential proxies, their ecosystem, and the network properties relevant to their detection. We also introduce the tools used for traffic generation, capture, and analysis in our experiments.
+
+\subsection{Proxies}
+
+Proxies act as intermediaries between a user's device and the Internet, routing traffic through a proxy server to mask the user's original IP address. There are various types of proxies, including data center proxies, residential proxies, and mobile proxies, each differing in the source of their IP addresses and their typical usage scenarios.\cite{mi2019residential,yang2022china,choi2020residential}
+
+Data center proxies use IP addresses assigned to servers in data centers owned by proxy providers. These proxies are widely used due to their availability and speed but are easier to detect because their IP ranges are often known and flagged by websites.
+
+Proxies serve many legitimate purposes. They enhance user privacy by masking IP addresses, enable access to geo-restricted content, and help bypass censorship. Businesses also use proxies to balance traffic loads across servers. However, proxies are frequently employed for malicious activities such as large-scale web scraping to evade IP-based rate limiting, creating fake accounts on platforms with IP restrictions, and other forms of abuse.\cite{huang2024residential,tosun2021residential}
+
+\subsection{Residential Proxies}
+
+Residential proxies differ from classic data center proxies by using IP addresses assigned to real residential devices, such as home computers or mobile phones. Instead of routing traffic through data center servers, residential proxies route user traffic through these residential devices, making it appear as if the user is browsing from a regular home Internet connection.\cite{mi2019residential}
+
+Proxy services typically obtain residential IP addresses by bundling proxy functionality into apps or software that users install, often providing incentives to share bandwidth.\cite{mi2021mobile} Less commonly, they acquire IPs through partnerships with Internet Service Providers (ISPs).\cite{tosun2021residential} This method enables the routing of traffic through real residential devices, giving the appearance of legitimate user activity.\cite{mi2021mobile}
+
+Residential proxies are significantly more difficult to detect than data center proxies. Since they use IP addresses from legitimate residential ISPs, they appear as normal users to websites. Moreover, genuine users may be performing regular Internet activities on the same devices while the proxy is active, further complicating detection efforts.\cite{yang2022china}
+
+Residential proxies are therefore much harder to detect and blacklist. Their addresses belong to ordinary ISPs and are used by real households, so simple IP-based blocking risks high collateral damage. Large-scale abuse has made this a practical problem for operators: companies have reported incidents where residential proxy networks were abused to evade rate limits, commit ad fraud, or circumvent account-based controls, underscoring why detection is both technically and operationally challenging.\cite{mi2019residential,tosun2021residential,huang2024residential}
+
+\subsection{Network Properties}
+
+In order to understand how proxy traffic can be detected, it is important to outline the basic network properties and protocols that shape the observable features of encrypted connections.
+
+\subsubsection*{TCP}
+
+Transmission Control Protocol (TCP) provides reliable, ordered delivery of packets between two endpoints. A TCP connection begins with the three-way handshake: the client sends a \texttt{SYN}, the server replies with a \texttt{SYN-ACK}, and the client responds with an \texttt{ACK}. Only after this handshake can higher-level protocols like TLS be exchanged.
+
+\subsubsection*{TLS}
+
+Transport Layer Security (TLS) establishes an encrypted session on top of TCP. The client begins with a \texttt{ClientHello}, proposing parameters such as the supported versions and cipher suites, and optionally including the Server Name Indication (SNI) extension to specify the intended hostname. In TLS~1.2 and earlier, the SNI is sent in plaintext, making the intended server visible to observers. In regular TLS~1.3, the SNI also remains unencrypted, but with the ECH (Encrypted ClientHello) extension, the SNI can be encrypted to conceal this information. At present, TLS~1.3 is the most widely deployed version of the protocol on the web. The server responds with a \texttt{ServerHello} and associated handshake messages, after which both sides derive session keys. Finally, both exchange \texttt{Finished} messages, completing the handshake. All subsequent application data is encrypted.
+
+\subsubsection*{Connection Flows} 
+
+In a direct connection, the client establishes a TCP session and then negotiates TLS directly with the server. All subsequent application data is exchanged securely over this single channel. When a proxy is involved, however, the client first sets up TCP and TLS with the proxy, which in turn opens its own independent TCP and TLS session with the destination server. From the client’s perspective, the proxy appears as the server, while from the server’s perspective, the proxy appears as the client. This duplication of connections introduces additional processing steps and delays. From the vantage point of a passive observer between the proxy and the server, only the proxy–server exchange is visible.
+
+\subsection{Web Traffic}
+
+In order to create and analyze patterns from web browsing, we use various properties and tools.
+
+\subsubsection*{Embedded Resources}
+
+A single web page typically requires multiple resources, such as images and scripts, each of which may be served from different domains. This often results in multiple TCP/TLS connections being opened by the browser to multiple servers to fetch all embedded resources.
+
+\subsubsection*{Selenium}
+
+Two primary tools are used to generate and collect traffic for our experiments. \texttt{Selenium} is used to automate real browser activity: it drives a full (headless) Chrome instance to visit the target pages, follow embedded resources, and reproduce realistic timing and request patterns. Selenium can be configured to use an upstream proxy so the same browsing workload can be run either directly or via a proxy/gateway.
+
+\subsubsection*{Squid}
+
+\texttt{Squid} is a widely used open-source proxy server that supports various proxying modes, including forward and gateway-based proxying. It can be configured to handle multiple clients and manage connections to upstream servers. In our experiments, Squid is set up in the same configuration on all nine servers, to act as a regular forward proxy. We also use Squid on the gateway server to forward traffic to the other proxies.
+
+\subsubsection*{Traffic Capture}
+
+Packet capture is performed with \texttt{tcpdump}, which records all observed packets on the VM (interface \texttt{any}) into \texttt{pcap} files. These captures preserve the full packet-level metadata.
+
+\subsubsection*{Traffic Control}
+
+Additionally, we use the Linux traffic control tool (\texttt{tc}) to emulate different network conditions by introducing controlled delay, bandwidth limits, and packet loss, allowing us to test how the detection performs under varied scenarios.
+
+\subsection{Detection}
+
+The detection system consists of two main components: packet analysis to extract features, and classification.
+
+\subsubsection*{Packet Analysis}
+
+For packet analysis, we use \texttt{Scapy}, a Python library for packet manipulation and parsing. Scapy allows us to read \texttt{pcap} files, filter traffic by protocol layers, and extract relevant features such as ClientHello and ServerHello messages, application data packets, and timing information. This flexibility makes it well suited for building custom feature extraction routines tailored to our detection goals.
+
+\subsubsection*{Classification}
+
+For classification, we apply two-means \textbf{clustering} (\texttt{KMeans} with two clusters). Clustering is an unsupervised machine learning technique that partitions the feature space into groups based on similarity, without requiring labeled training data. In our case, the two resulting clusters correspond to regular clients and proxies.\cite{aldover2024proxy,huang2024residential,draper2016vpn}

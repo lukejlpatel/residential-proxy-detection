@@ -1,0 +1,6 @@
+{
+  "name": "ams",
+  "public_key": "REPLACE_WITH_WIREGUARD_PUBLIC_KEY",
+  "vpn_ip": "10.0.0.2",
+  "real_ip": "192.0.2.11"
+}

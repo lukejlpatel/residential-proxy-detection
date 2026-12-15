@@ -1,0 +1,58 @@
+/.private/
+# Local files and Python
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Terraform (keep .terraform.lock.hcl)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log
+
+# Local infrastructure
+vm_ips.json
+client_ips.json
+proxy_ips.json
+gateway.json
+proxies.json
+client_proxy_map.json
+tc_assignments.json
+client_peers/
+vm_list.csv
+
+# Runtime output and keys
+experiment_id.txt
+*.pcap
+*.pcapng
+*.log
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Local analysis runs
+/reproduced/
+/src/packet_analysis/data/
+/src/experiment/data/
+
+# Generated TeX files
+/docs/latex/paper.pdf
+/docs/latex/*.aux
+/docs/latex/*.bbl
+/docs/latex/*.blg
+/docs/latex/*.fdb_latexmk
+/docs/latex/*.fls
+/docs/latex/*.out
+/docs/latex/*.synctex.gz
+/docs/latex/*.toc
+/docs/latex/*.run.xml
+/docs/latex/*.bcf

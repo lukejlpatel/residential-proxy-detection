@@ -1,0 +1,10 @@
+\maketitle
+
+\begin{abstract}
+Residential proxies, which route traffic through household devices to provide legitimate residential IP addresses, are increasingly used both for benign purposes and for abuse such as fraud, large-scale web scraping, and misinformation campaigns. Their widespread use undermines traditional IP-based defenses, making reliable detection a pressing challenge. This thesis presents a detection system that quickly distinguishes residential proxy traffic from direct client traffic using only encrypted traffic metadata, without relying on payload inspection or unencrypted fields such as SNI. Controlled experiments were conducted across nine geographically distributed servers, simulating direct connections, simple proxies, and gateway-based proxy scenarios, both with and without traffic control to emulate realistic residential networks. From packet captures, statistical features such as traffic volume ratios, IP concentration, and adjusted round-trip times were extracted and clustered to separate proxies from clients. The detection process is rapid, requiring only a short observation window. The system achieves consistently high accuracy, precision, 
+and recall, with overall F1-scores up to 0.989 across varied conditions. Compared to prior work, which relied on visible SNI and degraded under modern TLS, this approach remains effective under TLS~1.3 with Encrypted ClientHello (ECH), demonstrating robustness to 
+evolving protocols and real-world constraints.
+\end{abstract}
+
+\pagebreak
+\tableofcontents

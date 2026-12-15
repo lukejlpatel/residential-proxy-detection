@@ -1,0 +1,9 @@
+exp_type,count
+direct,153
+direct-tc,153
+groundrobin,44
+groundrobin-tc,44
+gsticky,44
+gsticky-tc,44
+proxy,44
+proxy-tc,44

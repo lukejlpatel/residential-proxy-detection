@@ -1,0 +1,217 @@
+\section{Implementation}
+
+In this section, we describe how the detection system was implemented based on the design outlined in the previous section. We detail the experimental setup used to generate and capture network traffic, the tools and libraries employed for feature extraction, and the methods used for clustering and classification. This implementation translates the conceptual framework into a working system capable of identifying residential proxies from encrypted traffic traces.
+
+\subsection{Environment Setup}
+
+The experimental setup follows the same design as in Aldover (2024),\cite{aldover2024proxy} making use of nine DigitalOcean servers deployed in geographically diverse regions: Amsterdam, Bangalore, Frankfurt, London, New York City, San Francisco, Singapore, Sydney, and Toronto. Each server can act both as a client and as a proxy, depending on the experiment scenario. For experiments involving gateways, the gateway server is located in Amsterdam, on a tenth VM. This placement allows the system to account for both geographic proximity when the assigned proxy is in Europe and greater distances when the proxy is located on other continents. This setup provides a representative distribution of network latencies and routes, ensuring that the evaluation captures realistic timing differences between direct client traffic and proxied traffic. \cite{yang2022china,choi2020residential}
+
+Virtual machines are provisioned and destroyed automatically using \texttt{Terraform}; after creation, each droplet’s public IP and its region code are written to a JSON file. Configuration and management are handled by a collection of Python and Bash scripts that run over SSH, which automate tasks such as:
+\begin{itemize}
+    \item installing and configuring the proxy software (\texttt{Squid}),
+    \item installing Python dependencies for the experiment clients and analysis tools,
+    \item deploying \texttt{tc} traffic-control rules to emulate different network conditions such as packet loss, bandwidth caps, and added delay,
+    \item clearing logs and rebooting VMs,
+    \item collecting packet captures to \verb|/mnt/data/<experiment_id>/|.
+\end{itemize}
+This workflow keeps provisioning, configuration, and teardown reproducible and fully scriptable, while the JSON mapping of IP to region allows experiments to target specific geographic placements.
+
+\begin{lstlisting}[language=json, caption={Region-to-IP mapping for experiment VMs}, label={lst:region-ip}]
+{
+    "ams":          "192.0.2.10",
+    "blr":          "192.0.2.11",
+    "fra":          "192.0.2.12",
+    "lon":          "192.0.2.13",
+    "nyc":          "192.0.2.14",
+    "sfo":          "192.0.2.15",
+    "sgp":          "192.0.2.16",
+    "syd":          "192.0.2.17",
+    "tor":          "192.0.2.18",
+    "ams-gateway":  "192.0.2.19"
+}
+\end{lstlisting}
+
+\subsection{Proxy Setup}
+
+\subsubsection*{Proxy Configuration}
+
+Apart from the gateway server, each of the DigitalOcean virtual machines is configured with \texttt{Squid}, which is installed and run using the same configuration file. This uniform setup ensures that any of the servers can act as a proxy when required by the experiment scenarios. Access control lists (ACLs) are used to restrict proxy usage to the set of known experiment servers, and traffic is served on port~3128. The configuration is shown below:
+
+\begin{lstlisting}[language={}, caption={Squid proxy configuration}, label={lst:squid-config}]
+acl allowed_ips src 192.0.2.10
+acl allowed_ips src 192.0.2.11
+acl allowed_ips src 192.0.2.12
+acl allowed_ips src 192.0.2.13
+acl allowed_ips src 192.0.2.14
+acl allowed_ips src 192.0.2.15
+acl allowed_ips src 192.0.2.16
+acl allowed_ips src 192.0.2.17
+acl allowed_ips src 192.0.2.18
+acl allowed_ips src 192.0.2.19
+http_access allow allowed_ips
+http_access deny all
+http_port 3128
+\end{lstlisting}
+
+This setup guarantees that only the experiment servers are able to use the proxies, preventing interference from external traffic and ensuring controlled conditions during measurements.
+
+
+\subsubsection*{Gateway Configuration}
+
+For experiments that require persistent connections or \enquote{sticky sessions},\cite{mi2019residential} the gateway is configured to forward traffic from specific clients to specific upstream proxies. This allows, for example, all traffic from the San Francisco server to be forwarded through the Bangalore proxy, while New York traffic is forwarded through London. This mapping is achieved by defining ACLs for each client and associating them with the desired \texttt{cache\_peer}. An example configuration is shown below:
+
+\begin{lstlisting}[language={}, caption={Squid gateway configuration for sticky sessions}, label={lst:gateway-persistent}]
+cache_peer 192.0.2.12 parent 3128 0 no-query name=peer0
+cache_peer 192.0.2.14 parent 3128 0 no-query name=peer1
+cache_peer 192.0.2.16 parent 3128 0 no-query name=peer2
+acl client_0 src 192.0.2.10
+cache_peer_access peer0 allow client_0
+acl client_1 src 192.0.2.11
+cache_peer_access peer0 allow client_1
+acl client_2 src 192.0.2.13
+cache_peer_access peer2 allow client_2
+acl client_3 src 192.0.2.15
+cache_peer_access peer1 allow client_3
+acl client_4 src 192.0.2.17
+cache_peer_access peer2 allow client_4
+acl client_5 src 192.0.2.18
+cache_peer_access peer1 allow client_5
+cache_peer_access peer0 deny all
+cache_peer_access peer1 deny all
+cache_peer_access peer2 deny all
+never_direct allow all
+\end{lstlisting}
+
+This configuration ensures that all traffic from the San Francisco client is forwarded through the Bangalore proxy, while New York traffic consistently passes through London. In this way, persistent mappings between clients and proxies can be enforced for the duration of the experiment. Every time the configuration is generated, the client-to-proxy mapping is randomised to ensure that different runs cover different geographic pairings. \cite{mi2019residential}
+
+In contrast, for experiments that require rotating proxies, the gateway is configured with multiple \texttt{cache\_peer} entries and the \texttt{round-robin} option enabled. In this case, each new TCP connection is assigned to a different upstream proxy from the list, regardless of the client from which it comes, while all communication within that connection stays pinned to the chosen proxy. \cite{mi2019residential,yang2022china} An example configuration is shown below:
+
+\begin{lstlisting}[language={}, caption={Squid gateway configuration for round robin connections}, label={lst:gateway-roundrobin}]
+cache_peer 192.0.2.12 parent 3128 0 no-query round-robin
+cache_peer 192.0.2.14 parent 3128 0 no-query round-robin
+cache_peer 192.0.2.16 parent 3128 0 no-query round-robin
+never_direct allow all
+\end{lstlisting}
+
+This round robin configuration distributes client requests across multiple upstream proxies, providing behavior similar to commercial back-connect proxy services. Each time the configuration is generated, the vm list is shuffled into proxies and clients to ensure that different runs cover different geographic pairings. \cite{mi2019residential}
+
+
+\subsection{Experiment Implementation}
+
+
+Our experiment design is based closely on the setup used by Aldover (2024).\cite{aldover2024proxy} As in his work, the experiments consist of launching servers that visit websites either directly or through a proxy, while \texttt{tcpdump} is run on the proxies to capture all packets for later analysis. After the experiments, the packet captures are downloaded for feature extraction. However, Aldover’s implementation required copying Python scripts to each server, executing them individually, and waiting for each run to complete, which made experiments very time-consuming and prone to error (both human and machine). We therefore came up with a new approach that avoids this overhead. \cite{yang2022china}
+\subsubsection*{Server-Controller Design}
+
+To remove the overhead, the system has two cooperating components:
+
+\subsubsection*{Per-VM Agent (FastAPI)}
+
+Each VM runs a lightweight \texttt{FastAPI} service on port~8000 that executes local tasks on demand. It restricts access to requests originating from \texttt{ALLOWED\_IPS}, returning HTTP~403 for others. The agent exposes four endpoints:
+
+\begin{itemize}
+  \item \texttt{POST /run-direct}: starts a Selenium browsing loop without a proxy and launches \texttt{tcpdump} to capture traffic.
+  \item \texttt{POST /run-client}: starts a Selenium browsing loop with the provided upstream proxy (gateway or assigned proxy). Clients do not start packet capture here.
+  \item \texttt{POST /run-proxy}: starts \texttt{tcpdump} on a proxy VM to capture traffic; also launches a Selenium loop which runs without going through a proxy.
+  \item \texttt{POST /terminate}: signals all running tasks to stop, joins threads, and terminates processes.
+\end{itemize}
+
+\noindent
+The agent executes tasks using threads and maintains per-run state in memory for reliable termination. All resulting files are written under \verb|/mnt/data/<experiment_id>/|:
+\begin{itemize}
+  \item \texttt{run\_tcpdump} writes \verb|<filename>.pcap| (interface \texttt{any}, snaplen 2048).
+  \item \texttt{run\_selenium\_loop} appends \verb|<filename>.csv| with \texttt{timestamp}, \texttt{hostname}, \texttt{VM IP}, \texttt{proxy}, \texttt{URL}.
+\end{itemize}
+The \texttt{Selenium} loop uses headless Chrome, with a proxy when specified. A random 1–10\,s pause between visits introduces timing variability and the URLs are visited in a random order. Only one experiment can be run at a time. If threads are already running, subsequent run requests receive a \enquote{task already running} response.
+
+\subsubsection*{Controller Program}
+
+A single controller script coordinates all VMs via HTTP, avoiding per-host SSH and file copies. It performs:
+
+\begin{itemize}
+  \item \textbf{Experiment IDs and filenames:} \texttt{generate\_experiment\_id(type)} scans \texttt{../data/} and allocates \verb|<n>-<type>|, persisting it in \texttt{experiment\_id.txt}. All output files (pcaps, logs) use the convention \verb|<region>-<experiment_id>| so files remain uniquely traceable.
+  \item \textbf{Timed runs:} an optional \texttt{--duration} (seconds) is accepted for all run modes; when set, the agent schedules an automatic termination after the specified time.
+  \item \textbf{Direct mode (\texttt{-d} / \texttt{--direct}):} loads \texttt{vm\_ips.json} and POSTs \texttt{/run-direct} to each VM with \{\texttt{urls}, \texttt{experiment\_id}, \texttt{filename}, optional \texttt{duration}\}. This launches Selenium locally and starts \texttt{tcpdump} \emph{on the client} VMs.
+  \item \textbf{Sticky per-client upstream proxy (\texttt{-p} / \texttt{--proxy}):} loads \texttt{client\_ips.json} and \texttt{proxy\_ips.json}, computes a mapping from clients to upstream proxies with \texttt{assign\_proxies\_to\_clients()}, ensuring that each proxy has at least one client and saves it under \verb|../data/<experiment_id>/client_proxy_map.json| (client region $\rightarrow$ proxy region). It then POSTs \texttt{/run-client} to each client with its assigned \verb|ip:port|, and POSTs \texttt{/run-proxy} to each proxy VM to start captures.
+  \item \textbf{Gateway-sticky} (\texttt{-gs} / \texttt{--gsticky}): the controller uses a single gateway (\texttt{ams-gateway} at \verb|192.0.2.19:3128|) for all clients. It copies an existing \verb|client_proxy_map.json| into \verb|../data/<experiment_id>/| for provenance, and POSTs \texttt{/run-client} to each client with \texttt{proxy=gateway}. Packet capture is started on all proxy VMs via \texttt{/run-proxy}.
+  \item \textbf{Gateway-roundrobin} (\texttt{-gr} / \texttt{--groundrobin}): the same single gateway is used, but with a round-robin upstream configuration on the gateway host. The controller launches clients via the gateway and captures run on all proxy VMs.
+  \item \textbf{Termination (\texttt{-t} / \texttt{--terminate}):} reads \texttt{vm\_ips.json} and POSTs \texttt{/terminate} to each VM.
+\end{itemize}
+
+Previous runs required copying scripts to each host, launching them manually over SSH, and waiting for completion. The server-controller split reduces managing the experiments to a few HTTP calls per phase and scales to many VMs without additional per-host setup.
+
+\subsection{Traffic Analysis}
+
+The traffic analysis program extracts the clustering features previously described directly from packet captures. \cite{aldover2024proxy,huang2024residential} It uses \texttt{Scapy} to parse the \texttt{pcap} files. The script takes pcaps for a given \verb|<experiment_id>|, parses TLS and IP/TCP metadata, derives timing and volume features, and writes a per-file feature summary.
+
+\subsubsection*{Inputs and directory layout}
+
+\begin{itemize}
+  \item Command-line argument \verb|--id| selects the experiment: \verb|<experiment_id>|.
+  \item Input directory: \verb|../experiment/data/<experiment_id>|.
+  \item The script relies on the filename convention \verb|<region>-*.pcap| to map a file to the correct IP.
+\end{itemize}
+
+\subsubsection*{Packet parsing}
+\begin{itemize}
+  \item \textbf{TLS ClientHello (outgoing):} \texttt{get\_outgoing\_client\_hellos} scans for \verb|TLSClientHello| with \verb|IP.src == src_ip|. For each match it extracts the timestamp and source and destination ports. Results are sorted by time and saved to \verb|*_client_hellos.csv|.
+  \item \textbf{TLS ServerHello (incoming):} \texttt{get\_incoming\_server\_hellos} scans for \verb|TLSServerHello| with \verb|IP.dst == src_ip|, extracting the same fields as for \texttt{ClientHello}. Saved to \verb|*_server_hellos.csv|.
+  \item \textbf{TLS Application Data (incoming):} \texttt{get\_application\_data\_packets} collects \verb|TLSApplicationData| with \verb|IP.dst == src_ip|, extracting the same fields as for the other packets. Saved to \verb|*_application_data.csv|.
+\end{itemize}
+
+\subsubsection*{Feature 1: volume ratio.}
+\begin{itemize}
+  \item \texttt{compute\_volume\_ratio} sums the length in bytes of all incoming IP packets (\verb|IP.dst == src_ip|) and of all outgoing IP packets (\verb|IP.src == src_ip|). It then returns the ratio incoming/outgoing.
+  \item Intuition: proxies tend to forward more \emph{incoming} content relative to \emph{outgoing} requests than direct clients.
+\end{itemize}
+
+\subsubsection*{Feature 2: common IP dominance.}
+\begin{itemize}
+  \item \texttt{get\_common\_ips} counts peer IPs seen in the capture (for each packet: uses the other endpoint relative to \verb|src_ip|). It returns the top three peers and their percentages relative to the total number of packets in the file.
+  \item Intuition: gateway-based proxies produce concentration around a small set of IPs (e.g., the gateway or a small upstream pool), whereas direct clients typically see a more diverse set of peers.
+\end{itemize}
+
+\subsubsection*{Feature 3: timing (ClientHello $\rightarrow$ first Application Data, adjusted).}
+\begin{itemize}
+  \item \texttt{compute\_rtts} pairs each \emph{outgoing} \verb|ClientHello| (to server IP \(S\)) with the first \emph{incoming} \verb|ServerHello| from \(S\) that occurs within a 5\,s window after the \texttt{ClientHello}, and the first \emph{incoming} \verb|ApplicationData| from \(S\) within the same 5\,s window.
+  \item For each pair it records:
+  \[ \texttt{rtt} = t(\text{ServerHello}) - t(\text{ClientHello}) \]
+  \[ \texttt{app\_data\_diff} = t(\text{first AppData}) - t(\text{ClientHello}) \]
+
+  \item The script then computes an adjusted timing delta per pair: \(\texttt{app\_data\_diff} - \texttt{rtt}\), and finally averages these over all pairs in the file. This mean is written to the summary under \verb|average_rtt|. \cite{aldover2024proxy}
+  \item Intuition: the \emph{ClientHello}\(\rightarrow\)\emph{ServerHello} interval proxies out handshake latency on that path so subtracting it from the \emph{ClientHello}\(\rightarrow\)\emph{first AppData} interval yields an application-data arrival delay that is more sensitive to extra forwarding steps introduced by proxies.
+\end{itemize}
+
+\subsubsection*{Outputs}
+
+For each pcap \verb|<name>.pcap|, the script writes per-packet-type CSVs and a per-file summary row. The final feature table is stored as:
+\begin{itemize}
+  \item \verb|data/<experiment_id>/file_stats.csv| with columns:
+  \begin{itemize}
+    \item \verb|filename| (pcap file name),
+    \item \verb|volume_ratio|,
+    \item \verb|common_ip|
+    \item \verb|average_rtt| (mean of \(\texttt{app\_data\_diff} - \texttt{rtt}\) over all pairs).
+  \end{itemize}
+\end{itemize}
+
+\subsection{Clustering and Classification}
+
+The final step groups traces into \emph{proxy}-like vs.\ \emph{client}-like behavior using unsupervised two-means clustering. \cite{aldover2024proxy} The input is the per-file feature table (\texttt{file\_stats.csv}) produced by the analysis stage.
+
+\subsubsection*{Pipeline}
+
+\begin{itemize}
+  \item \textbf{Load and select features:} The program reads the CSV, keeps numeric feature columns (e.g., \texttt{volume\_ratio}, \texttt{common\_ip}, \texttt{average\_rtt}), and preserves the filename for reporting.
+  \item \textbf{Standardisation:} Features are scaled (zero mean, unit variance) with \texttt{StandardScaler} so that differing units and magnitudes contribute comparably. \cite{draper2016vpn}
+  \item \textbf{Clustering:} \texttt{KMeans} with \(k{=}2\) (\texttt{n\_init=10}, \texttt{random\_state=42}) partitions the standardized feature space into two groups.
+\end{itemize}
+
+\subsubsection*{Outputs}
+
+\begin{itemize}
+  \item A CSV (\texttt{clustered\_output.csv}) containing the original features plus a \texttt{cluster} column \(\in\{0,1\}\).
+\end{itemize}
+
+\subsubsection*{Interpreting clusters}
+
+Because the method is unsupervised, numeric cluster labels (0/1) are arbitrary. We assign meaning based on feature profiles: the cluster with larger \texttt{average\_rtt} (ClientHello\(\rightarrow\)AppData minus ClientHello\(\rightarrow\)ServerHello), higher \texttt{common\_ip} dominance, and a more balanced \texttt{volume\_ratio} is designated \emph{proxy-like}; the other is \emph{client-like}.

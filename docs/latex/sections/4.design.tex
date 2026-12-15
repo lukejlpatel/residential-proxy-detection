@@ -1,0 +1,83 @@
+\section{Design}
+
+This section presents the design of the proposed detection system. We outline the objectives of the system, the network scenarios considered, and the setup of the experiments. We then explain how relevant features are extracted from captured traffic and how these features are used in the classification process. Together, these elements form the conceptual framework that guides the later implementation and evaluation.
+
+\subsection{Design Goals}
+
+The goal of this project is to design a detection system that can reliably distinguish between regular clients and proxy servers based solely on network traffic. To achieve this, the system must meet the following requirements:
+\begin{itemize}
+    \item Operate on encrypted traffic without requiring access to payloads, relying only on observable metadata such as timing and handshake information.
+    \item Work from a passive vantage point, such as an ISP or monitoring node, without requiring control over clients, servers, or proxies.
+    \item Be lightweight enough to scale to large volumes of traffic without introducing significant processing overhead.
+    \item Remain robust against variations in latency, bandwidth, and other network conditions, while maintaining high accuracy in realistic environments.
+    \item Stay effective under newer protocol versions—specifically TLS~1.3 with encrypted ClientHello (ECH)—which conceals SNI information and renders Aldover’s original approach ineffective.
+\end{itemize}
+
+\subsection{Network Model}
+
+The detection system is designed to operate from a passive vantage point, such as within an ISP network, where it can observe traffic flows without controlling the clients, proxies, or servers. All traffic is encrypted, so only metadata such as IP addresses, packet timing, and TLS handshake events are visible, while payload contents remain hidden. Four types of flows are considered:
+\begin{itemize}
+    \item \textbf{Regular internet user:} a direct client-to-server connection without any proxy involvement, representing ordinary user traffic.
+    \item \textbf{Regular forward proxy:} as in Aldover (2024), the client connects directly to the proxy, which forwards the traffic to the destination server.
+    \item \textbf{Gateway-based proxy:} the most common model for commercial residential proxies. A single gateway manages a larger pool of proxies and forwards traffic to whichever residential peer is currently assigned to the client.
+    \item \textbf{Rotating proxy through gateway:} as described by Mi et al.~(2019), implemented as back-connect proxies. The client connects to a gateway server, which distributes requests across a small pool of proxies—typically three or four—in a rotating manner. The gateway assigns different residential peers for each new connection.\cite{mi2019residential,yang2022china}
+\end{itemize}
+
+In all cases, the monitoring vantage point observes only the communication between the proxy or gateway infrastructure and the destination server. These architectural differences influence key characteristics of the traffic and are therefore important to capture in the detection model.
+
+Figure~\ref{fig:network_model} illustrates the network model used in the experiments, showing the different proxy architectures and the position of the passive monitoring switch within the ISP network. Communication may proceed directly from a client to a server, via a proxy, or via a gateway and then a proxy. The monitoring switch captures traffic between the proxies, clients, gateways, and destination servers, which is the only traffic visible to the detection system.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\linewidth]{4.network_model.png}
+    \caption{Network topology used in the experiments, illustrating the different proxy architectures and the position of the passive monitoring switch within the ISP network.}
+    \label{fig:network_model}
+\end{figure}
+
+\subsection{Experiment Design}
+
+The experiments are designed to simulate four distinct scenarios:
+\begin{itemize}
+    \item \textbf{Control group:} servers visit a fixed list of websites at varying intervals without any proxy involvement. This traffic serves as a baseline for comparison.
+    \item \textbf{Direct-to-proxy:} one server visits the same list of websites at varying intervals, but all requests are forwarded through another server acting as a proxy.
+    \item \textbf{Proxy-through-gateway:} similar to the direct-to-proxy case, except that requests are first sent to a gateway server, which always forwards them to the same proxy.
+    \item \textbf{Rotating proxy:} multiple servers (typically three or four) visit the same list of websites at varying intervals, but their traffic first passes through a gateway server. The gateway distributes requests across its pool of proxies in a rotating fashion, assigning a different residential peer for each new TCP connection. This setup mimics the behavior of commercial rotating proxy services.
+\end{itemize}
+
+In the proxy scenarios, the proxies also visit websites during their use as a proxy, in order to mimic residential proxies running on regular household devices that may have ongoing user activity.\cite{mi2021mobile} Additionally, we simulate different network conditions to account for varying latencies, bandwidths, and packet loss rates.\cite{tosun2021residential} During all experiments, packet captures (pcaps) are collected on the proxies (or on the clients for the control group).
+
+\subsection{Feature Extraction}
+
+For each pcap, we extract several features:
+\begin{itemize}
+    \item \textbf{Size ratio:} the ratio of incoming to outgoing traffic. Proxies should have a more balanced ratio, as they forward much of the traffic they receive. Regular users typically download far more data than they upload.\cite{aldover2024proxy,huang2024residential}
+    \item \textbf{Common IP dominance:} for the three most common IP addresses in the trace, we measure the percentage of packets involving each IP. This is especially indicative for proxies with a gateway, where the gateway's IP address dominates the flows.\cite{yang2022china}
+    \item \textbf{Packet timing differences:} we compute the average adjusted RTT (round-trip time) as a feature. For a given server IP, we locate the outgoing TLS \texttt{ClientHello} and the corresponding incoming TLS \texttt{ServerHello}. We then find the first incoming TLS \texttt{Application Data} packet from that same server (within a short window). The adjusted timing metric is calculated as \emph{(ClientHello → first Application Data)} minus \emph{(ClientHello → ServerHello)}, effectively subtracting handshake latency and isolating the additional forwarding delay introduced by proxying. Looking at the first Application Data packet is especially useful because a normal client immediately requests data after the handshake, whereas a proxy must forward the \texttt{ServerHello} back to the client, wait for the client’s request, and then fetch the data—introducing a measurable delay.\cite{aldover2024proxy}
+\end{itemize}
+
+These features are combined and used in clustering to distinguish proxy traffic from normal client traffic. They are chosen because they capture key differences in traffic patterns between regular clients and proxies, while remaining robust to network variability. Unlike Aldover’s system, our features do not rely on payload inspection or even on unencrypted metadata such as SNI, making them applicable to modern encrypted traffic.
+
+In Figure~\ref{fig:timing_diagram}, we illustrate the timing differences starting at the \texttt{ClientHello} between a direct connection and a proxied connection when loading a website, highlighting the additional delay introduced by proxying before application data is forwarded.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=0.9\linewidth]{4.timing.png}
+    \caption{Simplified diagram comparing packets exchanged in a direct client-server connection (left) and a proxied connection (right), highlighting the timing difference measured.}
+    \label{fig:timing_diagram}
+\end{figure}
+
+\subsection{Classification Method}
+
+We use two-means clustering to classify our data, following Aldover’s approach but incorporating three features.\cite{aldover2024proxy}
+
+\subsubsection*{Why Clustering}
+
+Clustering does not require labeled training data and can reveal natural groupings in the feature space. We considered supervised models such as random forests, as explored in other studies,\cite{huang2024residential} but ultimately chose clustering because it is more practical for continuous use. Unlike pre-trained models, clustering can be applied in real time to live network traffic and automatically adapts to changing network conditions without retraining. This makes it well suited for deployment at a passive vantage point where latency, congestion, and routing may vary dynamically.
+
+\subsubsection*{Clustering Process and Results}
+
+Our system performs two-means clustering on the extracted features, partitioning the data into two clusters corresponding to regular clients and proxies. The algorithm groups data points based on feature similarity, allowing us to identify patterns that distinguish proxy traffic from normal user traffic. The resulting clusters are then evaluated using precision, recall, and F1-score, based on the known ground truth of which servers acted as clients and which as proxies during the experiments.
+
+\subsection{Summary}
+
+In summary, the proposed design combines a realistic experimental setup with a set of lightweight, robust features that capture key differences between client and proxy traffic. By focusing on timing characteristics, flow concentration, and traffic ratios—rather than payload data or unencrypted metadata—the system remains effective even under TLS~1.3 with encrypted ClientHello. The use of unsupervised clustering allows continuous adaptation to changing network conditions without requiring labeled data or retraining. This design forms a solid foundation for the implementation and evaluation described in the following sections.

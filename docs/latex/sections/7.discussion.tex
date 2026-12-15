@@ -1,0 +1,30 @@
+\section{Discussion}
+
+This section reflects on the strengths and limitations of the proposed detection system, 
+possible ways it could be circumvented, and directions for future work. 
+
+\subsection{Strengths}
+
+The system generalizes beyond prior work that focused primarily on residential proxies in controlled setups, demonstrating effective detection of both residential and data center forward proxies \cite{mi2019residential,tosun2021residential}. This highlights its broader applicability across different proxy types and deployment scenarios.
+One of the key strengths of the system is its reliance on timing differences, which are a natural byproduct of proxying and are difficult or impossible for proxy providers to circumvent without fundamentally altering the nature of proxy operation \cite{aldover2024proxy}. The use of clustering allows the system to operate without requiring labeled training data, making it adaptable to new environments and proxy behaviours \cite{huang2024residential}.
+
+Furthermore, Aldover's system depended on unencrypted metadata such as SNI, which is no longer reliably available due to the increased adoption of TLS 1.3 with Encrypted ClientHello (ECH) \cite{huang2024residential}. It also required keeping track of the SNI of embedded resources linked to the websites visited by the proxy. The proposed system, by contrast, relies solely on encrypted traffic metadata and does not require any knowledge of the website being accessed, making it more robust to protocol changes and more broadly applicable.
+
+We were also able to show that results are in fact improved, when testing on more realistic network conditions that emulate residential networks. The introduction of latency, jitter and bandwidth constraints seemingly makes the timing differences more pronounced, improving the accuracy of detection.
+
+\subsection{Potential Evasion}
+
+Proxy providers could attempt to circumvent detection by influencing volume ratio patterns. They could force their proxies to download significantly more than they send in order to artificially inflate incoming traffic, although this would degrade performance, increase costs and impact the usability of the device on which the proxy is running \cite{huang2024residential}.
+
+Another evasion strategy could target those timing differences. If a proxy directly fetches application data from the target server, rather than waiting for the client to issue the request, the latency would resemble that of a direct connection. However, this would require the proxy to understand application-layer protocols and content, which may not be feasible or desirable for many proxy services. If this were implemented, we would have to find other packets whose timing is inevitably affected by the proxy's operation, or analyse timing patterns. This could mean looking at all packets exchanged with a server, and checking whether each incoming packet is closely followed by an outgoing packet of similar size. This would however be more computationally intensive.
+
+
+\subsection{Limitations}
+The study has several limitations, though efforts were made to mitigate their impact:
+\begin{itemize}
+    \item \textbf{Real-world conditions:} traffic control was used to emulate home networks. While not identical to actual residential environments, this approach captures representative latency, jitter, and bandwidth, which are critical for timing-based analysis, making it an acceptable approximation \cite{yang2022china}.
+    \item \textbf{Packet filtering:} tcpdump traces were filtered to remain manageable. 
+    This filtering was necessary for efficient analysis and does not alter the main proxy-specific features, so it does not affect the validity of the results.
+    \item \textbf{No actual residential proxies:} the proxies are data-center based, 
+    but the behavior emulates residential proxies sufficiently for timing and ratio analysis, which is the focus of this work \cite{mi2021mobile}.
+\end{itemize}

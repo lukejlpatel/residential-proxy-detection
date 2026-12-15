@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "Please cite the accompanying master's thesis when using this research."
+title: "Detecting Residential Proxies Based on their Network Traffic"
+type: software
+authors:
+  - family-names: Patel
+    given-names: Luke
+preferred-citation:
+  type: thesis
+  title: "Detecting Residential Proxies Based on their Network Traffic"
+  authors:
+    - family-names: Patel
+      given-names: Luke
+  institution:
+    name: ETH Zurich
+  year: 2025

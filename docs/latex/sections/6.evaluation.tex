@@ -1,0 +1,298 @@
+\section{Evaluation}
+
+In this section, we evaluate the detection system developed in this project. The evaluation is designed to assess how well the system distinguishes between direct client traffic and proxy traffic under realistic conditions. To this end, we test the system across multiple proxy scenarios, different network conditions, and against the baseline system proposed by Aldover (2024). Both quantitative and qualitative results are presented, combining standard classification metrics with visualizations of feature distributions and clustering outcomes.
+
+\subsection{Goals}
+The primary goal of the evaluation is to determine whether the system can reliably separate proxy traffic from genuine client traffic using only encrypted-traffic metadata. Specifically, the evaluation aims to:
+\begin{itemize}
+    \item measure the accuracy, precision, recall, and F1-score of the clustering approach across different experimental scenarios;
+    \item visualize the separability of traffic classes using PCA scatter plots, per-feature distributions, and pairwise comparisons;
+    \item compare results with Aldover’s system and highlight cases where the proposed design remains effective under protocol versions that break SNI-based detection;
+    \item analyze the impact of varying network conditions on detection performance to assess robustness;
+    \item identify cases of misclassification and investigate their likely causes.
+\end{itemize}
+Together, these goals ensure that the evaluation not only measures performance in controlled settings but also provides insight into the strengths and limitations of the proposed detection system.
+
+\subsection{Experimental Setup}
+
+\subsubsection*{Infrastructure}
+
+The nine DigitalOcean regions described in the implementation section were involved in every run, either as clients or proxies, ensuring geographic diversity across the experiments. They each run Ubuntu 22.04 (LTS) x64 with 2 vCPUs, 4 GB RAM and 80GB storage.
+
+\subsubsection*{Cases Considered}
+The evaluation covers three main scenarios, each representing a different way clients may connect to web services. For each scenario, experiments were conducted both with and without traffic control to simulate various network conditions. Direct connections serve as a baseline. The tested scenarios are: direct-to-proxy connections, proxy through a gateway with sticky sessions, and proxy through a gateway with round-robin load balancing. Runs last between two and four minutes, as residential proxy sessions are typically short-lived, lasting around fifteen minutes. The system should therefore be able to detect proxies quickly.
+
+With and without traffic control, the experiments were run the same number of times. The following runs were conducted:
+\begin{itemize}
+    \item 153 runs for the \emph{direct} case,
+    \item 44 runs for the \emph{proxy} case,
+    \item 44 runs for the \emph{gateway-sticky} case,
+    \item 44 runs for the \emph{gateway-roundrobin} case.
+\end{itemize}
+
+We chose to use relatively few data points in order to make a system which quickly and efficiently detects proxies. Clustering does not require large amounts of data and we should be able to detect proxies even with a small number of samples.
+
+For pairwise comparisons between direct and a single other type, only 45 direct runs were used. For the full evaluation, all 153 direct runs were included alongside the 132 proxy runs. This reflects the assumption that in real networks, direct connections are more common than proxy connections, hence the larger number of direct runs.
+
+In all proxy cases, we changed which VMs acted as clients and proxies between each run. Furthermore, mappings of clients to proxies in the proxy and gateway scenarios were shuffled between runs to avoid bias. As a result, only cases where a specific mapping influenced misclassifications are reported explicitly.
+
+For the direct scenario, packet captures were taken on the client machines. For all proxy-based experiments, tcpdump was run on the proxy machines, since these represent the vantage point of interest. The naming convention of the pcap files (\texttt{region-experimentid-type.pcap}) was used to consistently link captures to the corresponding experiment type and region, making analysis reproducible.
+
+For each experiment, both clients and proxies visited a fixed set of thirty web addresses in a random order, including popular search engines, social media, news outlets, developer resources, and streaming services. The URLs were selected to represent a variety of domains and subpages, and were accessed at random intervals between one and ten seconds in order to mimic realistic browsing behavior.
+
+\subsubsection*{Traffic control}
+
+Each full experiment (153 direct, 44 proxy, 44 gateway-sticky, 44 gateway-roundrobin) was run twice: once with no traffic control (\emph{no tc}) and once with traffic control enabled (\emph{with tc}). We applied per-VM traffic control rules to emulate home access networks. Profiles were randomly assigned to servers before each run and persisted as \texttt{tc\_assignments.json} for traceability. The profiles are as follows:
+
+\begin{lstlisting}[language=json, breaklines=true]
+[
+  {"name": "fiber_good",     "delay": "10ms", "jitter": "2ms",  "loss": "0.05%", "rate": "100mbit", "latency": "50ms"},
+  {"name": "cable_avg",      "delay": "20ms", "jitter": "5ms",  "loss": "0.1%",  "rate": "30mbit",  "latency": "50ms"},
+  {"name": "dsl_ok",         "delay": "30ms", "jitter": "8ms",  "loss": "0.2%",  "rate": "12mbit",  "latency": "75ms"},
+  {"name": "wifi_noisy",     "delay": "35ms", "jitter": "12ms", "loss": "0.5%",  "rate": "8mbit",   "latency": "100ms"},
+  {"name": "mobile_4g",      "delay": "50ms", "jitter": "20ms", "loss": "0.5%",  "rate": "15mbit",  "latency": "120ms"},
+  {"name": "mobile_3g_poor", "delay": "80ms", "jitter": "30ms", "loss": "1.0%",  "rate": "2mbit",   "latency": "200ms"}
+]
+\end{lstlisting}
+
+
+Each profile represents a typical residential network condition, ranging from high-quality fiber connections to poor mobile 3G links.
+
+\begin{itemize}
+    \item \textbf{delay} is the base one-way latency added to each packet.
+    \item \textbf{jitter} is the variability applied to the delay to simulate unstable links.
+    \item \textbf{loss} is the percentage of packets randomly dropped, emulating unreliable connections.
+    \item \textbf{rate} is the maximum transmission rate enforced by a token bucket filter, corresponding to link capacity.
+    \item \textbf{latency} is the maximum time a packet can wait in the queue when shaped by the traffic control system.
+\end{itemize}
+
+
+Traffic control was applied to all servers but the gateway, since in a real-world scenario, the gateway would be in a data center like our VMs.  In the case of residential proxies however, both clients and proxies would be subject to these conditions.
+
+\subsection{Metrics}
+
+To evaluate the performance of the detection system, we use standard binary classification metrics. Proxy traffic is considered the positive class, while direct traffic is the negative class. The following metrics are reported (TP = true positives, TN = true negatives, FP = false positives, FN = false negatives):
+
+\begin{itemize}
+    \item \textbf{Accuracy} is the overall proportion of correctly classified samples:
+    \[
+    \text{Accuracy} = \frac{TP + TN}{TP + TN + FP + FN}
+    \]
+    \item \textbf{Precision} is the proportion of samples predicted as proxy that are truly proxy:
+    \[
+    \text{Precision} = \frac{TP}{TP + FP}
+    \]
+    \item \textbf{Recall} is the proportion of true proxy samples that are correctly identified:
+    \[
+    \text{Recall} = \frac{TP}{TP + FN}
+    \]
+    \item \textbf{F1-score} is the harmonic mean of precision and recall:
+    \[
+    \text{F1} = 2 \cdot \frac{\text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}
+    \]
+\end{itemize}
+
+These metrics together give a comprehensive view of system performance, balancing overall correctness (accuracy) with effectiveness at identifying proxy traffic specifically (precision, recall, F1). The confusion matrix further helps interpret cases of misclassification and their direction.
+
+\subsection{Results}
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lcccccccc}
+\toprule
+\textbf{Scenario} & \textbf{Accuracy} & \textbf{Precision} & \textbf{Recall} & \textbf{F1} & \textbf{TN} & \textbf{FP} & \textbf{FN} & \textbf{TP} \\
+\midrule
+proxy          & 0.944 & 1.000 & 0.886 & 0.940 & 45  & 0 & 5 & 39 \\
+gsticky & 0.978 & 1.000 & 0.955 & 0.977 & 45  & 0 & 2 & 42 \\
+groundrobin & 1.000 & 1.000 & 1.000 & 1.000 & 45  & 0 & 0 & 44 \\
+all       & 0.968 & 0.977 & 0.955 & 0.966 & 150 & 3 & 6 & 126 \\
+proxy-tc     & 0.989 & 1.000 & 0.977 & 0.989 & 45  & 0 & 1 & 43 \\
+gsticky-tc & 1.000 & 1.000 & 1.000 & 1.000 & 45  & 0 & 0 & 44 \\
+groundrobin-tc & 0.989 & 1.000 & 0.977 & 0.989 & 45  & 0 & 0 & 44 \\
+all-tc       & 0.989 & 0.992 & 0.985 & 0.989 & 152 & 1 & 2 & 130 \\
+\bottomrule
+\end{tabular}
+\caption{Classification results with and without traffic control (tc)}
+\label{tab:results}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.proxy_pca.png}
+  \caption{(a) PCA scatter for the proxy case.}
+\end{minipage}\hfill
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.gsticky_pca.png}
+  \caption{(b) PCA scatter for the gateway-sticky case.}
+\end{minipage}
+
+\vspace{0.5cm}
+
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.groundrobin_pca.png}
+  \caption{(c) PCA scatter for the gateway-roundrobin case.}
+\end{minipage}\hfill
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.all_pca.png}
+  \caption{(d) PCA scatter for the combined case.}
+\end{minipage}
+
+\caption{Principal component analysis (PCA) scatter plots across scenarios. 
+Colors indicate ground truth (direct vs. proxy), marker shapes indicate cluster assignment, 
+and point size is proportional to average RTT.}
+\label{fig:pca_grid}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.proxy-tc_pca.png}
+  \caption{(a) PCA scatter for the proxy case with traffic control.}
+\end{minipage}\hfill
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.gsticky-tc_pca.png}
+  \caption{(b) PCA scatter for the gateway-sticky case with traffic control.}
+\end{minipage}
+
+\vspace{0.5cm}
+
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.groundrobin-tc_pca.png}
+  \caption{(c) PCA scatter for the gateway-roundrobin case with traffic control.}
+\end{minipage}\hfill
+\begin{minipage}{0.48\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.all-tc_pca.png}
+  \caption{(d) PCA scatter for the combined case with traffic control.}
+\end{minipage}
+
+\caption{Principal component analysis (PCA) scatter plots across scenarios with traffic control enabled. 
+Colors indicate ground truth (direct vs. proxy), marker shapes indicate cluster assignment, 
+and point size is proportional to average RTT.}
+\label{fig:pca_grid_tc}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+
+\begin{minipage}{0.45\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.rtt.png}
+  \caption{(a) RTT (no tc).}
+\end{minipage}
+\hfill
+\begin{minipage}{0.45\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.rtt-tc.png}
+  \caption{(b) RTT (with tc).}
+\end{minipage}
+
+\vspace{0.5cm}
+
+\begin{minipage}{0.45\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.volume.png}
+  \caption{(c) Volume ratio (no tc).}
+\end{minipage}
+\hfill
+\begin{minipage}{0.45\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.volume-tc.png}
+  \caption{(d) Volume ratio (with tc).}
+\end{minipage}
+
+\vspace{0.5cm}
+
+\begin{minipage}{0.45\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.ip.png}
+  \caption{(e) Common IP (no tc).}
+\end{minipage}
+\hfill
+\begin{minipage}{0.45\linewidth}
+  \centering
+  \includegraphics[width=\linewidth]{res/6.ip-tc.png}
+  \caption{(f) Common IP (with tc).}
+\end{minipage}
+
+\caption{Boxplots of feature distributions across clusters, with and without traffic control.}
+\label{fig:feature_grid}
+\end{figure}
+
+The results in Table~\ref{tab:results} show that the detection system achieves consistently high performance across all scenarios.
+
+\subsubsection*{Without Traffic Control}
+
+In the basic proxy case, accuracy reached 94.4\% with a precision of 1.0 and recall of 88.6\%. This indicates that the system never misclassified direct traffic as proxy (no false positives), but a small number of proxy flows were missed (false negatives). 
+
+The gateway-sticky scenario improved performance further, with accuracy of 97.8\% and recall of 95.5\%. The gateway-roundrobin case performed best, reaching perfect separation between proxy and direct traffic with no errors. When results were aggregated across all scenarios, performance remained strong at 96.8\% accuracy and an F1-score of 0.966. This demonstrates that the chosen features generalize well to different proxy architectures.
+
+The PCA scatter plots (Figure~\ref{fig:pca_grid}) illustrate that the clustering cleanly separates proxy and direct traffic in feature space. Direct connections (blue) and proxy connections (orange) occupy distinct regions, with marker shapes confirming that the clustering algorithm identifies two coherent groups. Only a small overlap is visible in the proxy case, corresponding to the few false negatives observed in the metrics.
+
+
+\subsubsection*{With Traffic Control}
+
+When traffic control was applied to simulate real residential network conditions, performance remained equally strong or improved. The proxy case with traffic control rose to 98.9\% accuracy, showing that added delay, jitter, and bandwidth restrictions did not confuse the system. Both gateway-sticky and gateway-roundrobin achieved perfect or near-perfect classification under these conditions. The combined evaluation with traffic control produced 98.9\% accuracy and an F1-score of 0.989, confirming robustness to diverse network conditions.
+
+The PCA scatter plots with traffic control (Figure~\ref{fig:pca_grid_tc}) confirm that this separation remains robust even under heterogeneous network conditions. Despite added jitter, latency, and bandwidth restrictions, the visual separation between direct and proxy traffic persists, and the clusters remain well-defined. This provides further evidence that the feature set generalizes across varying environments.
+
+\subsubsection*{Feature Distributions}
+
+Examining the feature distributions in Figure~\ref{fig:feature_grid}, several trends are apparent. As expected, the \textbf{volume ratio} feature shows a clear distinction between direct and proxy traffic: direct users consistently have much higher ratios, reflecting their download-heavy browsing patterns, while proxy flows tend to be more balanced or upload-heavy due to the relaying of requests. The \textbf{RTT differences} also provide reliable separation, as proxy connections incur consistently higher round-trip times because of the additional forwarding overhead introduced by the proxy layer. In contrast, the \textbf{common IP dominance} feature appears less effective, with substantial overlap in the distributions for direct and proxy traffic. This suggests that common IP dominance contributed little to the final clustering performance compared to the other features.
+
+\subsubsection*{Effects of Traffic Control}
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Scenario} & \textbf{N} & \textbf{Avg.\ RTT (s)} & \textbf{Volume ratio} & \textbf{Common IP$_1$ (\%)} \\
+\midrule
+direct            & 153 & $0.043 \pm 0.027$ & $9.867 \pm 2.788$  & $21.627 \pm 6.225$ \\
+direct-tc         & 153 & $0.078 \pm 0.037$ & $11.431 \pm 2.748$ & $23.205 \pm 7.211$ \\
+proxy             & 44  & $0.117 \pm 0.055$ & $1.521 \pm 0.434$  & $26.987 \pm 4.701$ \\
+proxy-tc          & 44  & $0.131 \pm 0.057$ & $2.219 \pm 0.690$  & $23.126 \pm 5.705$ \\
+gsticky           & 44  & $0.146 \pm 0.062$ & $1.954 \pm 0.630$  & $27.915 \pm 5.110$ \\
+gsticky-tc        & 44  & $0.144 \pm 0.071$ & $2.153 \pm 0.665$  & $25.504 \pm 7.115$ \\
+groundrobin       & 44  & $0.142 \pm 0.043$ & $2.187 \pm 0.565$  & $25.582 \pm 4.213$ \\
+groundrobin-tc    & 44  & $0.143 \pm 0.054$ & $2.120 \pm 0.965$  & $27.368 \pm 9.499$ \\
+\bottomrule
+\end{tabular}
+\caption{Key feature statistics by scenario (mean $\pm$ std). 
+Avg.\ RTT is the mean of the adjusted handshake timing; Volume ratio is incoming/outgoing bytes; 
+Common IP$_1$ is the share of packets involving the most frequent IP in the trace.}
+\label{tab:main_stats}
+\end{table}
+
+Traffic control primarily increased latency and variability, but the overall separability of features was preserved. For direct traffic, the mean average RTT nearly doubled when tc was applied, rising from around 0.043\,s to 0.078\,s, and the standard deviation of RTT also increased, reflecting the injected delay and jitter. Volume ratios for direct traffic likewise rose slightly, consistent with added buffering. For proxy traffic, the RTT increase was more modest (from 0.117\,s to 0.131\,s), while the volume ratio showed a larger relative rise (from 1.52 to 2.22), highlighting that shaping amplifies the balance between upload and download in proxied flows. Gateway scenarios remained comparatively stable, with average RTTs virtually unchanged under tc and only minor shifts in variability. Across all cases, the common IP dominance feature fluctuated but did not show consistent separation. These results demonstrate that while tc changes absolute values, the relative gaps between direct and proxy traffic in RTT and volume ratio remain, explaining the strong performance of the system under constrained conditions.
+
+\subsubsection*{Summary}
+Overall, the system demonstrates near-perfect detection of proxy traffic without introducing false positives, and only a small number of missed detections in the most challenging scenario. These results confirm the effectiveness and robustness of the approach across a wide range of settings.
+
+\subsection{Comparison with Baseline}
+
+Aldover’s system achieved strong results in controlled experiments, with mean F1-scores of 92.9\% after 250 requests and precision and recall remaining above 94\% at higher bandwidths. Our system was designed as an extension of Aldover’s approach to remain effective under TLS~1.3 with Encrypted ClientHello (ECH), where SNI is hidden. To validate robustness, we deliberately tested across a wide range of conditions, including variable latencies, jitter, bandwidth limits, and different proxy architectures. Despite these challenges, our method achieved an improved level of accuracy, precision, and recall to Aldover’s original system, demonstrating that it generalizes better to diverse real-world settings while remaining resilient to protocol changes.
+
+\subsection{Analysis of Misclassifications}
+
+In the proxy scenario, all false negatives originated from specific client--proxy assignments: \texttt{fra-lon}, \texttt{tor-nyc}, \texttt{fra-ams}, and \texttt{ams-lon}. As already noted by Aldover (2024), when client and proxy are geographically very close, the added latency introduced by the proxy can be too small to detect reliably. Nonetheless, detection rates remained strong because the \emph{volume ratio} feature still distinguished proxied traffic from direct clients, compensating for weaker RTT separation.
+
+For the gateway-sticky scenario, only two assignments produced errors: \texttt{fra-lon} and \texttt{fra-ams}. Both involve clients located close to the Amsterdam gateway, which reduces the additional latency that normally aids detection. The presence of the gateway, however, adds a more realistic delay component, which limited misclassifications compared to the direct proxy case.
+
+The gateway-roundrobin case showed no misclassifications. Because it involves a mix of both geographically close and distant clients, the additional variance in RTT combined with consistent volume ratio differences yielded perfect separation between proxy and direct traffic.
+
+In the combined evaluation, some false positives occurred. We can see in Figure~\ref{fig:feature_grid} that these points had abnormally low volume ratios and slightly elevated RTTs. Similarly, the false negatives had slightly higher volume ratios and relatively low RTTs. These borderline cases likely arise from natural variability in user behaviour and network conditions, which can occasionally produce feature values that overlap between classes. However, such instances were rare, and the overall system remained highly effective.
+
+\subsection{Summary}
+
+Across four proxy scenarios and two network conditions (no \textit{tc} / with \textit{tc}), the system reliably separates proxy from direct traffic using only encrypted-traffic metadata. Without traffic control, accuracy ranges from 94.4\% (proxy) to 100\% (gateway-roundrobin), and the combined setting achieves 96.8\% accuracy (F1 = 0.966). With traffic control, performance is maintained or improved, reaching 98.9--100\% in the per-scenario evaluations and 98.9\% overall (F1 = 0.989). PCA plots show clear separation of classes; feature grids indicate that \emph{volume ratio} and \emph{RTT} drive this separability, while \emph{common IP dominance} contributes little.
+
+Misclassifications cluster in geography-close client–proxy pairs, where proxy-induced latency is minimal. Differences in volume ratio often compensate. Gateway-roundrobin yields perfect separation, likely due to mixed distances that accentuate RTT differences while preserving characteristic volume ratios. Compared to Aldover (2024), which reported strong results when SNI is visible but degrades under modern TLS, this approach maintains high accuracy without relying on SNI, demonstrating robustness to protocol evolution (TLS~1.3 with ECH) and to realistic residential network conditions.
